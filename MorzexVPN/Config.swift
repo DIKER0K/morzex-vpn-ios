@@ -25,7 +25,7 @@ enum CookieUtil {
     static func header(fromNetscape text: String) -> String {
         var parts: [String] = []
         for line in text.split(whereSeparator: \.isNewline) {
-            let l = line.trimmingCharacters(in: .whitespaces)
+            let l = String(line).trimmingCharacters(in: .whitespaces)
             if l.isEmpty || l.hasPrefix("#") { continue }
             let f = l.split(separator: "\t", omittingEmptySubsequences: false)
             if f.count >= 7 {
