@@ -42,7 +42,13 @@ jobs:
             -sdk iphoneos \
             -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
-            build 2>&1 | tee build.log | tail -40
+            build 2>&1 | tee build.log | grep -E "error:|BUILD (SUCCEEDED|FAILED)" | head -60 || true
+
+      - name: Show build errors
+        if: failure()
+        run: |
+          echo "--- errors:"; grep -nE "error:" build.log | head -40
+          echo "--- tail:"; tail -120 build.log
 
       - name: Ad-hoc sign with entitlements and package IPA
         run: |
