@@ -1,0 +1,94 @@
+name: MorzexVPN
+options:
+  bundleIdPrefix: online.morzex
+  deploymentTarget:
+    iOS: "16.0"
+  createIntermediateGroups: true
+
+settings:
+  base:
+    MARKETING_VERSION: "1.0.0"
+    CURRENT_PROJECT_VERSION: "1"
+
+targets:
+  MorzexVPN:
+    type: application
+    scheme: {}
+    platform: iOS
+    sources:
+      - path: MorzexVPN
+      - path: Lib
+        buildPhase: none
+    dependencies:
+      - framework: Lib/liboflux.a
+        embed: false
+      - target: MorzexTunnel
+    info:
+      path: MorzexVPN/Info.plist
+      properties:
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleDisplayName: Morzex VPN
+        LSRequiresIPhoneOS: true
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
+    entitlements:
+      path: MorzexVPN/MorzexVPN.entitlements
+      properties:
+        com.apple.developer.networking.networkextension:
+          - packet-tunnel-provider
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: online.morzex.vpn
+        PRODUCT_NAME: MorzexVPN
+        SWIFT_VERSION: "5.0"
+        TARGETED_DEVICE_FAMILY: "1"
+        CODE_SIGN_STYLE: Manual
+        CODE_SIGNING_ALLOWED: NO
+
+  MorzexTunnel:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: MorzexTunnel
+      - path: Lib
+        buildPhase: none
+    dependencies:
+      - framework: Lib/liboflux.a
+        embed: false
+    info:
+      path: MorzexTunnel/Info.plist
+      properties:
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleDisplayName: Morzex Tunnel
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.networkextension.packet-tunnel
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).PacketTunnelProvider
+    entitlements:
+      path: MorzexTunnel/MorzexTunnel.entitlements
+      properties:
+        com.apple.developer.networking.networkextension:
+          - packet-tunnel-provider
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: online.morzex.vpn.tunnel
+        PRODUCT_NAME: MorzexTunnel
+        SWIFT_OBJC_BRIDGING_HEADER: MorzexTunnel/Tunnel-Bridging-Header.h
+        SWIFT_VERSION: "5.0"
+        TARGETED_DEVICE_FAMILY: "1"
+        HEADER_SEARCH_PATHS:
+          - "$(SRCROOT)/Lib"
+        LIBRARY_SEARCH_PATHS:
+          - "$(SRCROOT)/Lib"
+        OTHER_LDFLAGS:
+          - "-lresolv"
+          - "-framework"
+          - "CoreFoundation"
+          - "-framework"
+          - "Security"
+        CODE_SIGN_STYLE: Manual
+        CODE_SIGNING_ALLOWED: NO

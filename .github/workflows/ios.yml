@@ -1,0 +1,63 @@
+name: ios-build
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.x'
+          cache: false
+
+      - name: Build OpenFlux Go core (liboflux.a, iOS arm64)
+        run: |
+          git clone --depth 1 https://github.com/p1neappleXpress/OpenFlux.git "$RUNNER_TEMP/openflux"
+          cd "$RUNNER_TEMP/openflux"
+          ./build_ios.sh
+          mkdir -p "$GITHUB_WORKSPACE/Lib"
+          cp output/ios/liboflux.a output/ios/liboflux.h "$GITHUB_WORKSPACE/Lib/"
+          ls -la "$GITHUB_WORKSPACE/Lib"
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Build app (unsigned)
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project MorzexVPN.xcodeproj \
+            -scheme MorzexVPN \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build 2>&1 | tee build.log | tail -40
+
+      - name: Ad-hoc sign with entitlements and package IPA
+        run: |
+          APP="build/Build/Products/Release-iphoneos/MorzexVPN.app"
+          ls -la "$APP" "$APP/PlugIns"
+          codesign --force --sign - --timestamp=none --entitlements MorzexTunnel/MorzexTunnel.entitlements "$APP/PlugIns/MorzexTunnel.appex"
+          codesign --force --sign - --timestamp=none --entitlements MorzexVPN/MorzexVPN.entitlements "$APP"
+          codesign -d --entitlements :- "$APP" || true
+          rm -rf Payload morzex-vpn-ios.ipa
+          mkdir Payload
+          cp -R "$APP" Payload/
+          zip -r -q morzex-vpn-ios.ipa Payload
+          ls -la morzex-vpn-ios.ipa
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: morzex-vpn-ios
+          path: morzex-vpn-ios.ipa

@@ -1,0 +1,9 @@
+Lib/*.a
+Lib/*.h
+*.ipa
+build/
+build.log
+Payload/
+DerivedData/
+*.xcodeproj
+.DS_Store
