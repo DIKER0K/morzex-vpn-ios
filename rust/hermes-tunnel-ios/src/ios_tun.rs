@@ -289,6 +289,11 @@ async fn dns_doh(socks_port: u16, query: &[u8]) -> std::io::Result<Vec<u8>> {
         Some(x) => x,
         None => return Ok(Vec::new()),
     };
+    // IPv6 через наш выход недоступен: на AAAA и HTTPS(65) отвечаем пусто,
+    // чтобы iOS не пытался идти по IPv6 и брал A-записи.
+    if qtype == 28 || qtype == 65 {
+        return Ok(build_dns_response(query, qend, 0, &[]));
+    }
     let path = format!("/dns-query?name={}&type={}", qname, qtype);
     let body = http_get_tls(socks_port, "1.1.1.1", "cloudflare-dns.com", &path).await?;
     let v: serde_json::Value = serde_json::from_slice(&body)
@@ -300,7 +305,8 @@ async fn dns_doh(socks_port: u16, query: &[u8]) -> std::io::Result<Vec<u8>> {
             let t = a.get("type").and_then(|x| x.as_u64()).unwrap_or(0) as u16;
             let ttl = a.get("TTL").and_then(|x| x.as_u64()).unwrap_or(60) as u32;
             let data = a.get("data").and_then(|x| x.as_str()).unwrap_or("").to_string();
-            if t == 5 || t == qtype {
+            // кодируем только A/AAAA/CNAME, иначе ANCOUNT разойдётся с телом
+            if (t == 1 || t == 28 || t == 5) && (t == qtype || t == 5) {
                 answers.push((t, ttl, data));
             }
         }
