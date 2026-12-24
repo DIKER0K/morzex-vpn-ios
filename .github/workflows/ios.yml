@@ -35,20 +35,20 @@ jobs:
       - name: Build app (unsigned)
         run: |
           set -o pipefail
-          xcodebuild \
+          if ! xcodebuild \
             -project MorzexVPN.xcodeproj \
             -scheme MorzexVPN \
             -configuration Release \
             -sdk iphoneos \
             -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
-            build 2>&1 | tee build.log | grep -E "error:|BUILD (SUCCEEDED|FAILED)" | head -60 || true
-
-      - name: Show build errors
-        if: failure()
-        run: |
-          echo "--- errors:"; grep -nE "error:" build.log | head -40
-          echo "--- tail:"; tail -120 build.log
+            build > build.log 2>&1; then
+            echo "=== BUILD FAILED ==="
+            grep -nE "error:" build.log | head -40
+            tail -80 build.log
+            exit 1
+          fi
+          grep -E "BUILD SUCCEEDED" build.log | tail -2
 
       - name: Ad-hoc sign with entitlements and package IPA
         run: |
