@@ -7,7 +7,11 @@ on:
 
 jobs:
   build:
-    runs-on: macos-15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-latest, macos-15-intel]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
@@ -72,5 +76,5 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: morzex-vpn-ios
+          name: morzex-vpn-ios-${{ matrix.os }}
           path: morzex-vpn-ios.ipa
