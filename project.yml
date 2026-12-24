@@ -17,11 +17,7 @@ targets:
     platform: iOS
     sources:
       - path: MorzexVPN
-      - path: Lib
-        buildPhase: none
     dependencies:
-      - framework: Lib/liboflux.a
-        embed: false
       - target: MorzexTunnel
     info:
       path: MorzexVPN/Info.plist
