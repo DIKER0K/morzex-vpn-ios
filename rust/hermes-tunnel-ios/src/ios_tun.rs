@@ -221,7 +221,7 @@ async fn run_stack(
                 }
                 let q = payload.clone();
                 let socks_port = socks_port;
-                let reply = tokio::spawn(async move { dns_dot(socks_port, &q).await }).await;
+                let reply = tokio::spawn(async move { dns_doh(socks_port, &q).await }).await;
                 if let Ok(Ok(resp)) = reply {
                     if !resp.is_empty() {
                         let _ = udp_wr.send((resp, remote, local)).await;
@@ -281,28 +281,161 @@ async fn socks_connect(port: u16, target: SocketAddr) -> std::io::Result<TokioTc
     Ok(s)
 }
 
-// ─────────────────────────── DNS через DoT ───────────────────────────
+// ─────────────────────────── DNS через DoH (JSON, 443) ───────────────────────────
+// DoT на 1.1.1.1:853 через выход NL не проходит (порт режется), поэтому DoH на 443.
 
-async fn dns_dot(socks_port: u16, query: &[u8]) -> std::io::Result<Vec<u8>> {
-    let server: SocketAddr = "1.1.1.1:853".parse().unwrap();
+async fn dns_doh(socks_port: u16, query: &[u8]) -> std::io::Result<Vec<u8>> {
+    let (qname, qtype, qend) = match parse_dns_question(query) {
+        Some(x) => x,
+        None => return Ok(Vec::new()),
+    };
+    let path = format!("/dns-query?name={}&type={}", qname, qtype);
+    let body = http_get_tls(socks_port, "1.1.1.1", "cloudflare-dns.com", &path).await?;
+    let v: serde_json::Value = serde_json::from_slice(&body)
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, format!("doh json: {e}")))?;
+    let status = v.get("Status").and_then(|x| x.as_i64()).unwrap_or(2);
+    let mut answers: Vec<(u16, u32, String)> = Vec::new();
+    if let Some(arr) = v.get("Answer").and_then(|x| x.as_array()) {
+        for a in arr.iter().take(8) {
+            let t = a.get("type").and_then(|x| x.as_u64()).unwrap_or(0) as u16;
+            let ttl = a.get("TTL").and_then(|x| x.as_u64()).unwrap_or(60) as u32;
+            let data = a.get("data").and_then(|x| x.as_str()).unwrap_or("").to_string();
+            if t == 5 || t == qtype {
+                answers.push((t, ttl, data));
+            }
+        }
+    }
+    Ok(build_dns_response(query, qend, status, &answers))
+}
+
+fn parse_dns_question(q: &[u8]) -> Option<(String, u16, usize)> {
+    if q.len() < 12 {
+        return None;
+    }
+    let mut i = 12usize;
+    let mut name = String::new();
+    loop {
+        if i >= q.len() {
+            return None;
+        }
+        let len = q[i] as usize;
+        if len == 0 {
+            i += 1;
+            break;
+        }
+        if len & 0xC0 != 0 || i + 1 + len > q.len() {
+            return None;
+        }
+        if !name.is_empty() {
+            name.push('.');
+        }
+        name.push_str(&String::from_utf8_lossy(&q[i + 1..i + 1 + len]));
+        i += 1 + len;
+    }
+    if i + 4 > q.len() {
+        return None;
+    }
+    let qtype = u16::from_be_bytes([q[i], q[i + 1]]);
+    Some((name, qtype, i + 4))
+}
+
+fn encode_name(name: &str) -> Vec<u8> {
+    let mut out = Vec::new();
+    for part in name.trim_end_matches('.').split('.') {
+        if part.is_empty() || part.len() > 63 {
+            continue;
+        }
+        out.push(part.len() as u8);
+        out.extend_from_slice(part.as_bytes());
+    }
+    out.push(0);
+    out
+}
+
+fn build_dns_response(
+    query: &[u8],
+    qend: usize,
+    status: i64,
+    answers: &[(u16, u32, String)],
+) -> Vec<u8> {
+    let mut out = Vec::with_capacity(512);
+    out.extend_from_slice(&query[..2]);
+    let rd = (query[2] & 0x01) as u16;
+    let opcode = ((query[2] >> 3) & 0x0f) as u16;
+    let flags: u16 = 0x8000 | (opcode << 11) | (rd << 8) | 0x0080 | ((status as u16) & 0x000f);
+    out.extend_from_slice(&flags.to_be_bytes());
+    out.extend_from_slice(&1u16.to_be_bytes());
+    out.extend_from_slice(&(answers.len() as u16).to_be_bytes());
+    out.extend_from_slice(&0u16.to_be_bytes());
+    out.extend_from_slice(&0u16.to_be_bytes());
+    out.extend_from_slice(&query[12..qend]);
+    for (rtype, ttl, data) in answers {
+        let rdata: Vec<u8> = match *rtype {
+            1 => match data.parse::<std::net::Ipv4Addr>() {
+                Ok(ip) => ip.octets().to_vec(),
+                Err(_) => continue,
+            },
+            28 => match data.parse::<std::net::Ipv6Addr>() {
+                Ok(ip) => ip.octets().to_vec(),
+                Err(_) => continue,
+            },
+            5 => encode_name(data),
+            _ => continue,
+        };
+        out.push(0xC0);
+        out.push(0x0C);
+        out.extend_from_slice(&rtype.to_be_bytes());
+        out.extend_from_slice(&1u16.to_be_bytes());
+        out.extend_from_slice(&ttl.to_be_bytes());
+        out.extend_from_slice(&(rdata.len() as u16).to_be_bytes());
+        out.extend_from_slice(&rdata);
+    }
+    out
+}
+
+/// HTTPS GET через наш туннель (SOCKS5 -> TLS -> HTTP/1.1), возвращает тело ответа.
+async fn http_get_tls(socks_port: u16, host_ip: &str, sni: &str, path: &str) -> std::io::Result<Vec<u8>> {
+    let server: SocketAddr = format!("{host_ip}:443")
+        .parse()
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, format!("addr: {e}")))?;
     let tcp = socks_connect(socks_port, server).await?;
     let roots = webpki_roots::TLS_SERVER_ROOTS;
-    let mut cfg = rustls::ClientConfig::builder()
+    let cfg = rustls::ClientConfig::builder()
         .with_root_certificates(rustls::RootCertStore { roots: roots.to_vec() })
         .with_no_client_auth();
-    cfg.alpn_protocols = vec![];
     let connector = tokio_rustls::TlsConnector::from(Arc::new(cfg));
-    let name = rustls::pki_types::ServerName::try_from("cloudflare-dns.com")
-        .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
+    let name = rustls::pki_types::ServerName::try_from(sni.to_string())
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, format!("sni: {e}")))?;
     let mut tls = connector.connect(name, tcp).await?;
-    let mut msg = Vec::with_capacity(2 + query.len());
-    msg.extend_from_slice(&(query.len() as u16).to_be_bytes());
-    msg.extend_from_slice(query);
-    tls.write_all(&msg).await?;
-    let mut l = [0u8; 2];
-    tls.read_exact(&mut l).await?;
-    let n = u16::from_be_bytes(l) as usize;
-    let mut resp = vec![0u8; n];
-    tls.read_exact(&mut resp).await?;
-    Ok(resp)
+    let req = format!(
+        "GET {path} HTTP/1.1\r\nHost: {sni}\r\nAccept: application/dns-json\r\nUser-Agent: morzex-ios\r\nConnection: close\r\n\r\n"
+    );
+    tls.write_all(req.as_bytes()).await?;
+    let mut raw = Vec::new();
+    let _ = tokio::time::timeout(Duration::from_secs(8), tls.read_to_end(&mut raw)).await;
+    let pos = raw
+        .windows(4)
+        .position(|w| w == b"\r\n\r\n")
+        .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::Other, "http: no headers"))?;
+    let head = String::from_utf8_lossy(&raw[..pos]).to_lowercase();
+    let body = &raw[pos + 4..];
+    if head.contains("transfer-encoding: chunked") {
+        let mut out = Vec::new();
+        let mut rest = body;
+        loop {
+            let eol = match rest.windows(2).position(|w| w == b"\r\n") {
+                Some(p) => p,
+                None => break,
+            };
+            let size_str = String::from_utf8_lossy(&rest[..eol]);
+            let size = usize::from_str_radix(size_str.trim().split(';').next().unwrap_or("0"), 16).unwrap_or(0);
+            if size == 0 || eol + 2 + size > rest.len() {
+                break;
+            }
+            out.extend_from_slice(&rest[eol + 2..eol + 2 + size]);
+            rest = &rest[eol + 2 + size + 2..];
+        }
+        return Ok(out);
+    }
+    Ok(body.to_vec())
 }
