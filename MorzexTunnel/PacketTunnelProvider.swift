@@ -31,10 +31,17 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
 
     private var mode: String = "openflux"
     private var stopped = false
+    private var reporter: Reporter?
 
     override func startTunnel(options: [String: NSObject]?, completionHandler: @escaping (Error?) -> Void) {
         let conf = (protocolConfiguration as? NETunnelProviderProtocol)?.providerConfiguration ?? [:]
         mode = (conf["mode"] as? String) ?? "openflux"
+        let rep = Reporter(controlURL: (conf["control"] as? String) ?? "",
+                           token: (conf["token"] as? String) ?? "")
+        reporter = rep
+        rep.start()
+        rep.log("startTunnel mode=\(mode) ws=\((conf["ws_url"] as? String) ?? "-")")
+        rep.event("tunnel_start", ["mode": mode, "platform": "ios"])
 
         let settings = NEPacketTunnelNetworkSettings(tunnelRemoteAddress: "127.0.0.1")
         let ipv4 = NEIPv4Settings(addresses: ["10.10.10.2"], subnetMasks: ["255.255.255.0"])
@@ -67,8 +74,14 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
                 let token = (conf["token"] as? String) ?? ""
                 let rc = hmt_start(ws, sni, token, 18080)
                 if rc != 0 {
+                    var buf = [CChar](repeating: 0, count: 320)
+                    let n = hmt_last_error(&buf, Int32(buf.count))
+                    let msg = n > 0 ? String(cString: buf) : "код \(rc)"
+                    rep.log("hmt_start failed rc=\(rc) err=\(msg)")
+                    rep.event("tunnel_error", ["mode": "hermes", "error": msg])
+                    rep.flush()
                     completionHandler(NSError(domain: "MorzexVPN", code: Int(rc),
-                        userInfo: [NSLocalizedDescriptionKey: "Не удалось запустить hermes-tunnel (код \(rc))"]))
+                        userInfo: [NSLocalizedDescriptionKey: "Не удалось запустить hermes-tunnel: \(msg)"]))
                     return
                 }
                 self.stopped = false
@@ -94,6 +107,9 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
                 }
             }
             if rc != 0 {
+                rep.log("openflux start failed rc=\(rc)")
+                rep.event("tunnel_error", ["mode": "openflux", "error": "rc=\(rc)"])
+                rep.flush()
                 completionHandler(NSError(domain: "MorzexVPN", code: Int(rc),
                     userInfo: [NSLocalizedDescriptionKey: "Не удалось запустить туннель (код \(rc))"]))
                 return
@@ -108,7 +124,12 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
         stopped = true
         hmt_stop()
         OpenFluxStopPacketTunnel()
-        completionHandler()
+        reporter?.log("stopTunnel reason=\(reason.rawValue)")
+        reporter?.event("tunnel_stop", ["mode": mode, "reason": reason.rawValue])
+        reporter?.flush()
+        DispatchQueue.global().asyncAfter(deadline: .now() + 0.4) {
+            completionHandler()
+        }
     }
 
     override func handleAppMessage(_ messageData: Data, completionHandler: ((Data?) -> Void)?) {

@@ -18,6 +18,17 @@ final class AppModel: ObservableObject {
 
     private let manager = VPNManager()
     private var cancellables = Set<AnyCancellable>()
+    private var reporter: Reporter?
+    private var reporterKey = ""
+
+    private func rep() -> Reporter {
+        let key = controlURL + "|" + token
+        if reporter == nil || reporterKey != key {
+            reporter = Reporter(controlURL: controlURL, token: token)
+            reporterKey = key
+        }
+        return reporter!
+    }
 
     init() {
         manager.$status
@@ -27,6 +38,7 @@ final class AppModel: ObservableObject {
                 self.status = s
                 if s == .connected { self.measure() }
                 if s == .disconnected { self.delayMs = nil; self.publicIP = nil }
+                self.rep().log("vpn status -> \(s.rawValue)")
             }
             .store(in: &cancellables)
         Task {
@@ -63,6 +75,9 @@ final class AppModel: ObservableObject {
         busy = true
         defer { busy = false }
         do {
+            let rep = self.rep()
+            rep.start()
+            rep.log("connect: profile=\(profileTitle) control=\(controlURL)")
             let cfg = try await fetchConfig()
             // Приоритет: наш быстрый транспорт hermes-tunnel (через вход RU-1 → выход NL),
             // OpenFlux — резерв (обход белых списков).
@@ -70,11 +85,13 @@ final class AppModel: ObservableObject {
                 profileTitle = hp.title ?? hp.id
                 let path = (hp.path?.isEmpty == false ? hp.path! : "/tunnel")
                 let ws = "wss://\(hp.address!):\(hp.port!)\(path)"
+                rep.event("ios_connect", ["profile": hp.id, "mode": "hermes", "ws_url": ws])
                 try await manager.start(config: [
                     "mode": "hermes",
                     "ws_url": ws,
                     "sni": hp.sni ?? "",
                     "token": token.trimmingCharacters(in: .whitespaces),
+                    "control": controlURL,
                 ])
                 return
             }
@@ -87,9 +104,20 @@ final class AppModel: ObservableObject {
             let transport = (oc.transport?.isEmpty == false ? oc.transport! : "vyandex")
             let specs = "[{\"name\":\"\(transport)\",\"type\":\"\(transport)\",\"url\":\"\(oc.url)\",\"priority\":100}]"
             let cookies = CookieUtil.header(fromNetscape: oc.cookies ?? "")
-            try await manager.start(specs: specs, secret: oc.key, cookies: cookies)
+            rep.event("ios_connect", ["profile": p.id, "mode": "openflux", "transport": transport])
+            try await manager.start(config: [
+                "mode": "openflux",
+                "specs": specs,
+                "secret": oc.key,
+                "cookies": cookies,
+                "token": token.trimmingCharacters(in: .whitespaces),
+                "control": controlURL,
+            ])
         } catch {
             errorText = error.localizedDescription
+            rep().log("connect error: \(error.localizedDescription)")
+            rep().event("ios_error", ["error": error.localizedDescription])
+            rep().flush()
         }
     }
 
@@ -124,10 +152,13 @@ final class AppModel: ObservableObject {
                    let ip = obj["ip"] as? String {
                     self.publicIP = ip
                     self.delayMs = ms
+                    self.rep().event("ios_measure", ["ip": ip, "ms": ms, "profile": self.profileTitle])
+                    self.rep().log("measure: ip=\(ip) ms=\(ms)")
                 }
             } catch {
                 self.publicIP = nil
                 self.delayMs = nil
+                self.rep().log("measure failed: \(error.localizedDescription)")
             }
         }
     }

@@ -18,6 +18,29 @@ use netstack_smoltcp::{AnyIpPktFrame, StackBuilder};
 static IN_TX: Mutex<Option<mpsc::Sender<Vec<u8>>>> = Mutex::new(None);
 static OUT_RX: Mutex<Option<mpsc::Receiver<Vec<u8>>>> = Mutex::new(None);
 static STOP: Mutex<Option<Arc<AtomicBool>>> = Mutex::new(None);
+static LAST_ERR: Mutex<Option<String>> = Mutex::new(None);
+
+fn set_err(msg: impl Into<String>) {
+    let m = msg.into();
+    eprintln!("[ios_tun] {m}");
+    *LAST_ERR.lock().unwrap() = Some(m.chars().take(300).collect());
+}
+
+/// Последняя ошибка (для логов в Swift). Возвращает длину строки.
+#[no_mangle]
+pub extern "C" fn hmt_last_error(buf: *mut c_char, max: c_int) -> c_int {
+    if buf.is_null() || max <= 1 {
+        return 0;
+    }
+    let msg = LAST_ERR.lock().unwrap().clone().unwrap_or_default();
+    let bytes = msg.as_bytes();
+    let n = bytes.len().min((max - 1) as usize);
+    unsafe {
+        std::ptr::copy_nonoverlapping(bytes.as_ptr(), buf as *mut u8, n);
+        *buf.add(n) = 0;
+    }
+    n as c_int
+}
 
 fn cstr(p: *const c_char) -> String {
     if p.is_null() {
@@ -34,6 +57,7 @@ pub extern "C" fn hmt_start(ws_url: *const c_char, sni: *const c_char, token: *c
     let sni = cstr(sni);
     let token = cstr(token);
     if ws.is_empty() || token.is_empty() {
+        set_err("empty ws_url or token");
         return 2;
     }
     {
@@ -67,7 +91,7 @@ pub extern "C" fn hmt_start(ws_url: *const c_char, sni: *const c_char, token: *c
         };
         rt.block_on(async move {
             if let Err(e) = run_stack(in_rx, out_tx, socks_port, stop).await {
-                eprintln!("[ios_tun] stack: {e}");
+                set_err(format!("stack: {e}"));
             }
         });
     });
@@ -179,7 +203,7 @@ async fn run_stack(
                             let _ = tokio::io::copy_bidirectional(&mut conn, &mut up).await;
                         }
                         Err(e) => {
-                            eprintln!("[ios_tun] tcp {}: {e}", remote);
+                            set_err(format!("tcp {remote}: {e}"));
                         }
                     }
                 });

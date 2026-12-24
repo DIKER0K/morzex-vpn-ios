@@ -9,6 +9,7 @@ void hmt_stop(void);
 int hmt_connected(void);
 void hmt_write_packet(const uint8_t *buf, int len);
 int hmt_read_packet(uint8_t *buf, int max);
+int hmt_last_error(char *buf, int max);
 #ifdef __cplusplus
 }
 #endif
