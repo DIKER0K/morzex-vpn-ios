@@ -26,8 +26,8 @@ jobs:
           cp output/ios/liboflux.a output/ios/liboflux.h "$GITHUB_WORKSPACE/Lib/"
           ls -la "$GITHUB_WORKSPACE/Lib"
 
-      - name: Install XcodeGen
-        run: brew install xcodegen
+      - name: Install XcodeGen and ldid
+        run: brew install xcodegen ldid
 
       - name: Generate Xcode project
         run: xcodegen generate
@@ -50,17 +50,22 @@ jobs:
           fi
           grep -E "BUILD SUCCEEDED" build.log | tail -2
 
-      - name: Ad-hoc sign with entitlements and package IPA
+      - name: Fakesign entitlements (ldid) and package IPA
         run: |
           APP="build/Build/Products/Release-iphoneos/MorzexVPN.app"
           ls -la "$APP" "$APP/PlugIns"
-          codesign --force --sign - --timestamp=none --entitlements MorzexTunnel/MorzexTunnel.entitlements "$APP/PlugIns/MorzexTunnel.appex"
-          codesign --force --sign - --timestamp=none --entitlements MorzexVPN/MorzexVPN.entitlements "$APP"
-          codesign -d --entitlements :- "$APP" || true
           rm -rf Payload morzex-vpn-ios.ipa
           mkdir Payload
           cp -R "$APP" Payload/
-          zip -r -q morzex-vpn-ios.ipa Payload
+          # без подписи бинарники не несут entitlements — TrollStore сохраняет то, что в них есть,
+          # поэтому вписываем объявленные entitlements через ldid
+          ldid -SMorzexVPN/MorzexVPN.entitlements Payload/MorzexVPN.app/MorzexVPN
+          ldid -SMorzexTunnel/MorzexTunnel.entitlements Payload/MorzexVPN.app/PlugIns/MorzexTunnel.appex/MorzexTunnel
+          for bin in Payload/MorzexVPN.app/MorzexVPN Payload/MorzexVPN.app/PlugIns/MorzexTunnel.appex/MorzexTunnel; do
+            ldid -e "$bin" | grep -q packet-tunnel-provider || { echo "entitlement missing in $bin"; exit 1; }
+            echo "ok: $bin has packet-tunnel-provider"
+          done
+          zip -qr morzex-vpn-ios.ipa Payload
           ls -la morzex-vpn-ios.ipa
 
       - uses: actions/upload-artifact@v4
