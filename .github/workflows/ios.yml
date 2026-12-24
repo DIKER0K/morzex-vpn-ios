@@ -35,6 +35,14 @@ jobs:
       - name: Install XcodeGen and ldid
         run: brew install xcodegen ldid
 
+      - name: Build Rust hermes-tunnel (iOS arm64)
+        run: |
+          rustup target add aarch64-apple-ios
+          cd rust/hermes-tunnel-ios
+          cargo build --release --target aarch64-apple-ios
+          cp target/aarch64-apple-ios/release/libhermes_tunnel_ios.a ../../Lib/hermes_ios.a
+          ls -la ../../Lib/
+
       - name: Generate Xcode project
         run: xcodegen generate
 

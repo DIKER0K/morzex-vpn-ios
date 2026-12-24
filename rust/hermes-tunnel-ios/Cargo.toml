@@ -1,0 +1,25 @@
+[package]
+name = "hermes-tunnel-ios"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+name = "hermes_tunnel_ios"
+path = "src/lib.rs"
+crate-type = ["staticlib"]
+
+[dependencies]
+tokio = { version = "1", features = ["full"] }
+tokio-tungstenite = { version = "0.24", features = ["rustls-tls-webpki-roots"] }
+futures-util = "0.3"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring"] }
+webpki-roots = "0.26"
+serde_json = "1"
+netstack-smoltcp = "0.2.5"
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true
+panic = "abort"

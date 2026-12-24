@@ -38,16 +38,21 @@ final class VPNManager: NSObject, ObservableObject {
     }
 
     func start(specs: String, secret: String, cookies: String) async throws {
+        try await start(config: [
+            "mode": "openflux",
+            "specs": specs,
+            "secret": secret,
+            "cookies": cookies,
+        ])
+    }
+
+    func start(config: [String: String]) async throws {
         if manager == nil { await load() }
         let m = manager ?? NETunnelProviderManager()
         let proto = NETunnelProviderProtocol()
         proto.providerBundleIdentifier = Self.extensionBundleId
         proto.serverAddress = "Morzex VPN"
-        proto.providerConfiguration = [
-            "specs": specs,
-            "secret": secret,
-            "cookies": cookies,
-        ]
+        proto.providerConfiguration = config
         m.protocolConfiguration = proto
         m.localizedDescription = "Morzex VPN"
         m.isEnabled = true

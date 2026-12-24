@@ -10,6 +10,10 @@ struct Profile: Decodable {
     let priority: Int?
     let type: String
     let enabled: Bool?
+    let address: String?
+    let port: Int?
+    let sni: String?
+    let path: String?
     let openflux: OpenfluxCfg?
 }
 

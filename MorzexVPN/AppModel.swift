@@ -64,8 +64,22 @@ final class AppModel: ObservableObject {
         defer { busy = false }
         do {
             let cfg = try await fetchConfig()
+            // Приоритет: наш быстрый транспорт hermes-tunnel (через вход RU-1 → выход NL),
+            // OpenFlux — резерв (обход белых списков).
+            if let hp = cfg.profiles.first(where: { $0.type == "hermes-tunnel" && ($0.enabled ?? true) && $0.address != nil && $0.port != nil }) {
+                profileTitle = hp.title ?? hp.id
+                let path = (hp.path?.isEmpty == false ? hp.path! : "/tunnel")
+                let ws = "wss://\(hp.address!):\(hp.port!)\(path)"
+                try await manager.start(config: [
+                    "mode": "hermes",
+                    "ws_url": ws,
+                    "sni": hp.sni ?? "",
+                    "token": token.trimmingCharacters(in: .whitespaces),
+                ])
+                return
+            }
             guard let p = cfg.profiles.first(where: { $0.type == "openflux" && ($0.enabled ?? true) && $0.openflux != nil }) else {
-                errorText = "В конфиге нет профиля openflux"
+                errorText = "В конфиге нет профиля hermes-tunnel или openflux"
                 return
             }
             let oc = p.openflux!

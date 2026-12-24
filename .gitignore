@@ -7,3 +7,5 @@ Payload/
 DerivedData/
 *.xcodeproj
 .DS_Store
+
+rust/hermes-tunnel-ios/target/

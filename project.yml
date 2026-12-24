@@ -42,6 +42,7 @@ targets:
         PRODUCT_NAME: MorzexVPN
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         CODE_SIGN_STYLE: Manual
         CODE_SIGNING_ALLOWED: NO
 
@@ -54,6 +55,8 @@ targets:
         buildPhase: none
     dependencies:
       - framework: Lib/liboflux.a
+        embed: false
+      - framework: Lib/hermes_ios.a
         embed: false
     info:
       path: MorzexTunnel/Info.plist
