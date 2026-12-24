@@ -163,6 +163,9 @@ async fn run_stack(
         .enable_tcp(true)
         .enable_udp(true)
         .enable_icmp(true)
+        .tcp_buffer_size(8192)
+        .tcp_recv_buffer_size(4 * 1024 * 1024)
+        .tcp_send_buffer_size(4 * 1024 * 1024)
         .mtu(1500)
         .build()?;
     if let Some(r) = runner {
